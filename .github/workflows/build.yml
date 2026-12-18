@@ -1,0 +1,57 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the timer rules
+        run: swift test
+      - name: Generate the Xcode project
+        run: brew install xcodegen && xcodegen generate
+      - name: Build the unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild -project ScrollTimer.xcodeproj -scheme ScrollTimer \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/ScrollTimer.app Payload/
+          ls Payload/ScrollTimer.app Payload/ScrollTimer.app/PlugIns Payload/ScrollTimer.app/Metadata.appintents
+          zip -qry ScrollTimer.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScrollTimer-ipa
+          path: ScrollTimer.ipa
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - name: Run it in the simulator and take screenshots
+        run: |
+          set -eo pipefail
+          id=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | test("^iPhone 1[67] Pro$"))][0].udid')
+          xcrun simctl bootstatus "$id" -b
+          xcodebuild -project ScrollTimer.xcodeproj -scheme ScrollTimer \
+            -configuration Debug -destination "id=$id" -derivedDataPath build build
+          xcrun simctl install "$id" build/Build/Products/Debug-iphonesimulator/ScrollTimer.app
+          mkdir shots
+          xcrun simctl launch "$id" com.scrolltimer.app --start
+          sleep 15
+          xcrun simctl io "$id" screenshot shots/app.png
+          xcrun simctl launch "$id" com.apple.Preferences
+          sleep 15
+          xcrun simctl io "$id" screenshot shots/island.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
